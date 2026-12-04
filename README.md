@@ -26,3 +26,4 @@
 5. [Grav2](src/tests/05_grav2/README.md)
 6. [DDM](src/tests/06_ddm/README.md)
 7. [AlgSchwarz](src/tests/06_ddm/README_alg.md)
+8. [OpenFOAM](src/tests/07_openfoam/README_alg.md)

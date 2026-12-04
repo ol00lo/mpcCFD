@@ -1,0 +1,128 @@
+FoamFile
+{
+    version     2.0;
+    format      ascii;
+    class       dictionary;
+    object      controlDict;
+}
+
+application     icoFoam;
+startFrom       startTime;
+startTime       0;
+stopAt          endTime;
+endTime         50;
+deltaT          0.01;
+writeControl    runTime;
+writeInterval   2;
+writeFormat     ascii;
+writePrecision  10;
+writeCompression off;
+timeFormat      general;
+timePrecision   6;
+runTimeModifiable true;
+
+functions
+{
+    forceCoeffs
+    {
+        type            forceCoeffs;
+        libs            ("libforces.so");
+        patches         (cylinder);
+        rho             rhoInf;
+        rhoInf          1.0;          // плотность = 1 (безразмерная)
+        liftDir         (0 1 0);
+        dragDir         (1 0 0);
+        CofR            (0 0 0);
+        pitchAxis       (0 0 1);
+        magUInf         1.0;          // скорость набегающего потока
+        lRef            1.0;          // диаметр цилиндра
+        Aref            0.1;          // площадь = диаметр * толщина слоя
+        writeFields     no;
+    }
+}
+
+
+functions
+{
+    circulation
+    {
+        type            coded;
+        libs            ("libutilityFunctionObjects.so");
+        name            circulation;
+
+        // Запуск каждые 0.1 секунды расчётного времени
+        executeControl  runTime;
+        executeInterval 0.1;
+
+        codeInclude
+        #{
+            #include <fstream>
+            #include "OSspecific.H"
+        #};
+
+        codeExecute
+        #{
+            // 1. Достаём поле скорости
+            const volVectorField& U = mesh().lookupObject<volVectorField>("U");
+
+            // 2. Считаем завихренность (z-компонента)
+            volScalarField vort
+            (
+                IOobject
+                (
+                    "vort",
+                    mesh().time().timeName(),
+                    mesh()
+                ),
+                fvc::curl(U)().component(2)
+            );
+
+
+            // 3. Находим патч цилиндра
+            label patchi = mesh().boundaryMesh().findPatchID("cylinder");
+            if (patchi < 0) return false;
+
+            const fvPatch& cylPatch = mesh().boundary()[patchi];     // boundary
+            const scalarField& vortP = vort.boundaryField()[patchi]; // vorticity values
+            const scalarField& magSf = cylPatch.magSf();             // face areas
+
+            // 4. Интегрируем по грани
+            scalar integral = 0.0;
+            forAll(vortP, facei)
+            {
+                integral += vortP[facei] * magSf[facei];
+            }
+
+            // 5. Достаём толщину сетки по Z и пересчитываем в циркуляцию
+            scalar spanZ = mesh().bounds().span().z();
+            scalar circ = (spanZ > SMALL) ? (integral / spanZ) : integral;
+
+            // 6. Вывод в консоль и запись в файл
+            {
+                // first write = true only for the first execution of method
+                static bool firstWrite = true;
+
+                fileName outDir = mesh().time().globalPath()/"postProcessing";
+                mkDir(outDir);
+                fileName outFile = outDir/"circulation.dat";
+
+                // На первом шаге очищаем файл, далее дописываем в конец
+                std::ios_base::openmode mode = firstWrite
+                    ? (std::ios::out | std::ios::trunc)
+                    : std::ios::app;
+
+                std::ofstream file(outFile.c_str(), mode);
+
+                if (firstWrite)
+                {
+                    file << "Time Circulation\n";
+                    firstWrite = false;
+                }
+
+                file << mesh().time().value() << "   " << circ << "\n";
+            }
+
+            return true;
+        #};
+    }
+}
